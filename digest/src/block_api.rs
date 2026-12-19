@@ -22,6 +22,19 @@ pub type Buffer<S> =
 pub trait UpdateCore: BlockSizeUser {
     /// Update state using the provided data blocks.
     fn update_blocks(&mut self, blocks: &[Block<Self>]);
+
+    /// Update each state with its blocks in iteration order.
+    fn update_batch_core<'a, B>(updates: impl IntoIterator<Item = (&'a mut Self, B)>)
+    where
+        Self: Sized + 'a,
+        for<'b> &'b B: IntoIterator<Item = &'b Block<Self>>,
+    {
+        for (state, blocks) in updates {
+            for block in &blocks {
+                state.update_blocks(core::slice::from_ref(block));
+            }
+        }
+    }
 }
 
 /// Types which use [`BlockBuffer`] functionality.
@@ -61,6 +74,20 @@ pub trait FixedOutputCore: UpdateCore + BufferKindUser + OutputSizeUser {
     /// Finalize state using remaining data stored in the provided block buffer,
     /// write result into provided array and leave `self` in a dirty state.
     fn finalize_fixed_core(&mut self, buffer: &mut Buffer<Self>, out: &mut Output<Self>);
+
+    /// Finalize each state with its buffer and yield outputs in input order.
+    fn finalize_batch_core(
+        states: impl IntoIterator<Item = (Self, Buffer<Self>)>,
+    ) -> impl Iterator<Item = Output<Self>>
+    where
+        Self: Sized,
+    {
+        states.into_iter().map(|(mut state, mut buffer)| {
+            let mut out = Output::<Self>::default();
+            state.finalize_fixed_core(&mut buffer, &mut out);
+            out
+        })
+    }
 }
 
 /// Core trait for hash functions with extendable (XOF) output size.
@@ -77,6 +104,23 @@ pub trait ExtendableOutputCore: UpdateCore + BufferKindUser {
 pub trait XofReaderCore: BlockSizeUser {
     /// Read next XOF block.
     fn read_block(&mut self) -> Block<Self>;
+
+    /// Fill each reader's output blocks in iteration order, advancing the
+    /// reader once per block.
+    ///
+    /// Each collection is consumed. Use a collection backed by borrowed
+    /// storage to access the blocks after the call.
+    fn read_batch_core<'a, B>(reads: impl IntoIterator<Item = (&'a mut Self, B)>)
+    where
+        Self: Sized + 'a,
+        for<'b> &'b mut B: IntoIterator<Item = &'b mut Block<Self>>,
+    {
+        for (reader, mut blocks) in reads {
+            for block in &mut blocks {
+                *block = reader.read_block();
+            }
+        }
+    }
 }
 
 /// Core trait for hash functions with variable output size.
